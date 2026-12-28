@@ -1,12 +1,15 @@
 from fastapi import FastAPI, Path, HTTPException, Query
 from fastapi.responses import JSONResponse, FileResponse
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field, computed_field
+from pydantic import BaseModel, Field
 from typing import Annotated, Literal, Optional
 import json
 import os
 
-app = FastAPI()
+app = FastAPI(
+    title="Student Directory API",
+    description="A fun directory to store and browse friends' details.",
+)
 
 app.add_middleware(
     CORSMiddleware,
@@ -38,29 +41,7 @@ class Student(BaseModel):
     hostel: Annotated[Optional[str], Field(description="Hostel in which student lives")] = None
     cgpa: Annotated[Optional[float], Field(gt=0, le=10, description="CGPA obtained till last semester")] = None
     room: Annotated[Optional[int], Field(description="Room number of student")] = None
-    height: Annotated[Optional[float], Field(gt=0, description="Height in meters")] = None
-    weight: Annotated[Optional[float], Field(gt=0, description="Weight in KGs")] = None
-
-    @computed_field
-    @property
-    def bmi(self) -> Optional[float]:
-        if self.weight is None or self.height is None:
-            return None
-        return round(self.weight / (self.height ** 2), 2)
-
-    @computed_field
-    @property
-    def verdict(self) -> Optional[str]:
-        if self.bmi is None:
-            return None
-        if self.bmi < 18.5:
-            return "Underweight"
-        elif self.bmi < 25:
-            return "Normal"
-        elif self.bmi < 30:
-            return "Overweight"
-        else:
-            return "Obese"
+    fun_fact: Annotated[Optional[str], Field(description="Hobbies or a fun fact about the student")] = None
 
 
 class StudentUpdate(BaseModel):
@@ -72,8 +53,7 @@ class StudentUpdate(BaseModel):
     hostel: Annotated[Optional[str], Field(description="Hostel in which student lives")] = None
     cgpa: Annotated[Optional[float], Field(gt=0, le=10, description="CGPA obtained till last semester")] = None
     room: Annotated[Optional[int], Field(description="Room number of student")] = None
-    height: Annotated[Optional[float], Field(gt=0, description="Height in meters")] = None
-    weight: Annotated[Optional[float], Field(gt=0, description="Weight in KGs")] = None
+    fun_fact: Annotated[Optional[str], Field(description="Hobbies or a fun fact about the student")] = None
 
 
 def load_data() -> dict:
@@ -101,7 +81,7 @@ def save_data(data: dict):
         json.dump(data, f, indent=4)
 
 
-@app.get("/")
+@app.get("/", include_in_schema=False)
 def home():
     return FileResponse(os.path.join(BASE_DIR, "_index.html"))
 
@@ -121,15 +101,29 @@ def view_student(student_id: str = Path(..., description="Roll Number of the stu
     data = load_data()
     if student_id in data:
         return data[student_id]
+    # Case-insensitive fallback
+    for key, val in data.items():
+        if key.lower() == student_id.lower():
+            return val
     raise HTTPException(status_code=404, detail="Student not found")
+
+
+@app.get("/branches")
+def view_by_branch():
+    data = load_data()
+    grouped: dict[str, list] = {}
+    for student in data.values():
+        branch = (student.get("branch") or "Other").strip()
+        grouped.setdefault(branch, []).append(student)
+    return dict(sorted(grouped.items(), key=lambda item: item[0].lower()))
 
 
 @app.get("/sort")
 def sort_students(
-    sort_by: str = Query(..., description="Sort on the basis of age, room, or roll_number"),
+    sort_by: str = Query(..., description="Sort by roll_number, age, cgpa, or name"),
     order: str = Query("asc", description="Sort in asc or desc order"),
 ):
-    valid_fields = ["age", "room", "roll_number"]
+    valid_fields = ["roll_number", "age", "cgpa", "name"]
 
     if sort_by not in valid_fields:
         raise HTTPException(status_code=400, detail=f"Invalid field, select from {valid_fields}")
@@ -143,21 +137,27 @@ def sort_students(
     with_val = [s for s in data.values() if s.get(sort_by) is not None]
     without_val = [s for s in data.values() if s.get(sort_by) is None]
 
-    sorted_data = sorted(with_val, key=lambda x: x[sort_by], reverse=reverse) + without_val
-    return sorted_data
+    def sort_key(item):
+        val = item[sort_by]
+        return val.lower() if isinstance(val, str) else val
+
+    return sorted(with_val, key=sort_key, reverse=reverse) + without_val
 
 
 @app.post("/create")
 def add_student(student: Student):
     data = load_data()
+    roll = student.roll_number.strip()
 
-    if student.roll_number in data:
+    if roll in data:
         raise HTTPException(status_code=400, detail="This roll number already exists")
 
-    data[student.roll_number] = student.model_dump()
+    student_dict = student.model_dump()
+    student_dict["roll_number"] = roll
+    data[roll] = student_dict
     save_data(data)
 
-    return JSONResponse(status_code=201, content={"message": "Student data added successfully"})
+    return JSONResponse(status_code=201, content={"message": "Saved! Student added successfully."})
 
 
 @app.put("/edit/{student_id}")
@@ -167,19 +167,19 @@ def update_student(student_id: str, student_update: StudentUpdate):
     if student_id not in data:
         raise HTTPException(status_code=404, detail="Student not found")
 
-    existing_student_info = data[student_id]
+    existing_info = data[student_id]
     updated_info = student_update.model_dump(exclude_unset=True)
 
     for key, value in updated_info.items():
-        existing_student_info[key] = value
+        existing_info[key] = value
 
-    existing_student_info["roll_number"] = student_id
+    existing_info["roll_number"] = student_id
 
-    student_obj = Student(**existing_student_info)
+    student_obj = Student(**existing_info)
     data[student_id] = student_obj.model_dump()
     save_data(data)
 
-    return JSONResponse(status_code=200, content={"message": "Student info updated"})
+    return JSONResponse(status_code=200, content={"message": "Saved! Student details updated."})
 
 
 @app.delete("/delete/{student_id}")
@@ -192,4 +192,4 @@ def delete_student(student_id: str):
     del data[student_id]
     save_data(data)
 
-    return JSONResponse(status_code=200, content={"message": "Student data deleted"})
+    return JSONResponse(status_code=200, content={"message": "Deleted! Student removed."})
