@@ -16,13 +16,13 @@ app.add_middleware(
 )
 
 # Uses Upstash Redis on Vercel; falls back to local students.json on your laptop
+redis_url = os.getenv("KV_REST_API_URL") or os.getenv("UPSTASH_REDIS_REST_URL")
+redis_token = os.getenv("KV_REST_API_TOKEN") or os.getenv("UPSTASH_REDIS_REST_TOKEN")
+
 redis_client = None
-if os.getenv("UPSTASH_REDIS_REST_URL") and os.getenv("UPSTASH_REDIS_REST_TOKEN"):
+if redis_url and redis_token:
     from upstash_redis import Redis
-    redis_client = Redis(
-        url=os.getenv("UPSTASH_REDIS_REST_URL"),
-        token=os.getenv("UPSTASH_REDIS_REST_TOKEN"),
-    )
+    redis_client = Redis(url=redis_url, token=redis_token)
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_FILE = os.path.join(BASE_DIR, "students.json")
