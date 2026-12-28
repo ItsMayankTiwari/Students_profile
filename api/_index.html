@@ -615,35 +615,225 @@
       <div class="section-label">Actions & Tools</div>
       <div class="action-grid">
         <button class="action-tile" onclick="navigate('add')">
-          <span class="tile-icon">＋</span>
           <span class="tile-title">Add Student</span>
           <span class="tile-desc">Create a new card with branch, city, and a fun fact.</span>
         </button>
 
         <button class="action-tile" onclick="navigate('branches')">
-          <span class="tile-icon">⊞</span>
           <span class="tile-title">By Branch</span>
           <span class="tile-desc">See which friends are in each branch at a glance.</span>
         </button>
 
         <button class="action-tile" onclick="navigate('sort')">
-          <span class="tile-icon">⇅</span>
           <span class="tile-title">Sort Students</span>
           <span class="tile-desc">Arrange cards by roll number, age, CGPA, or name.</span>
         </button>
 
         <button class="action-tile" onclick="navigate('edit')">
-          <span class="tile-icon">✎</span>
           <span class="tile-title">Edit Student</span>
           <span class="tile-desc">Update details, CGPA, hostel, or hobbies anytime.</span>
         </button>
 
         <button class="action-tile" onclick="navigate('delete')">
-          <span class="tile-icon">✕</span>
           <span class="tile-title">Delete Student</span>
           <span class="tile-desc">Remove a student entry by picking their roll number.</span>
         </button>
 
         <a class="action-tile" href="/docs" target="_blank" rel="noopener">
-          <span class="tile-icon">⚡</span>
-          <span class
+          <span class="tile-title">View Docs</span>
+          <span class="tile-desc">Try the API on the FastAPI docs page.</span>
+        </a>
+      </div>
+    </section>
+
+    <section id="view-view" class="view">
+      <div class="page-header"><div><h1>Students</h1><p id="viewCount"></p></div></div>
+      <div class="toolbar"><input id="search" placeholder="Search name, city, hobby" aria-label="Search" oninput="render()"></div>
+      <div id="viewGrid" class="card-grid"></div>
+    </section>
+
+    <section id="view-branches" class="view">
+      <div class="page-header"><h1>By Branch</h1></div>
+      <div id="pills" class="branch-pills"></div>
+      <div id="groups"></div>
+    </section>
+
+    <section id="view-sort" class="view">
+      <div class="page-header"><h1>Sort Students</h1></div>
+      <div class="toolbar">
+        <select id="sortBy" aria-label="Sort by" onchange="render()"><option value="name">Name</option><option value="roll_number">Roll number</option><option value="age">Age</option><option value="cgpa">CGPA</option></select>
+        <select id="order" aria-label="Order" onchange="render()"><option value="asc">Ascending</option><option value="desc">Descending</option></select>
+      </div>
+      <div id="sortGrid" class="card-grid"></div>
+    </section>
+
+    <section id="view-form" class="view">
+      <div class="page-header"><h1 id="formTitle"></h1></div>
+      <div id="editPicker" class="picker-row"><select id="editSelect" aria-label="Student" onchange="fillForm()"></select></div>
+      <form id="form" class="panel">
+        <div class="form-grid" id="fields"></div>
+        <div class="form-actions"><button class="btn-dark">Save</button></div>
+      </form>
+    </section>
+
+    <section id="view-delete" class="view">
+      <div class="page-header"><h1>Delete Student</h1></div>
+      <div class="picker-row">
+        <select id="delSelect" aria-label="Student" onchange="render()"></select>
+        <button class="btn-danger" onclick="remove(delSelect.value)">Delete</button>
+      </div>
+      <div id="delPreview" class="card-grid"></div>
+    </section>
+  </main>
+  <div id="toast" role="status"></div>
+
+<style>[hidden] { display: none !important; }</style>
+<script>
+const $ = id => document.getElementById(id);
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+let students = [], current = "home", timer;
+
+// name, label, type, required
+const FIELDS = [
+  ["name","Name","text",1], ["roll_number","Roll number","text",1],
+  ["branch","Branch","text",1], ["city","City","text",1],
+  ["age","Age","number",1], ["gender","Gender","select",1],
+  ["hostel","Hostel (optional)","text"], ["room","Room (optional)","number"],
+  ["cgpa","CGPA (optional)","number"], ["fun_fact","Hobbies or fun fact (optional)","textarea"]
+];
+$("fields").innerHTML = FIELDS.map(([n, label, type, req]) => {
+  const attrs = `id="f_${n}" name="${n}" ${req ? "required" : ""}`;
+  const input = type === "select" ? `<select ${attrs}><option>male</option><option>female</option><option>others</option></select>`
+    : type === "textarea" ? `<textarea ${attrs} rows="3"></textarea>`
+    : `<input ${attrs} type="${type}" ${n === "cgpa" ? 'step="0.01" min="0.01" max="10"' : n === "age" ? 'min="1" max="119"' : ""}>`;
+  return `<div class="field ${type === "textarea" ? "full" : ""}"><label for="f_${n}">${label}</label>${input}</div>`;
+}).join("");
+
+function toast(msg, type = "success") {
+  $("toast").textContent = msg;
+  $("toast").className = `show ${type}`;
+  clearTimeout(timer);
+  timer = setTimeout(() => $("toast").className = "", 2500);
+}
+
+async function api(url, method = "GET", body) {
+  const res = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: body && JSON.stringify(body) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const d = data.detail;
+    throw new Error(Array.isArray(d) ? d.map(e => `${e.loc.at(-1)}: ${e.msg}`).join(", ") : d || `Request failed (${res.status})`);
+  }
+  return data;
+}
+
+function card(s) {
+  const roll = esc(s.roll_number);
+  const theme = [...String(s.roll_number)].reduce((n, c) => n + c.charCodeAt(0), 0) % 8;
+  const initials = String(s.name).trim().split(/\s+/).map(w => w[0]).slice(0, 2).join("").toUpperCase();
+  const meta = [["City", s.city], ["Age", s.age], ["Gender", s.gender], ["Hostel", s.hostel], ["Room", s.room], ["CGPA", s.cgpa]]
+    .map(([k, v]) => `<div><span class="meta-label">${k}</span>${esc(v ?? "–")}</div>`).join("");
+  return `<article class="student-card theme-${theme}">
+    <div class="card-head">
+      <div class="card-identity"><div class="avatar">${esc(initials)}</div>
+        <div><div class="card-name">${esc(s.name)}</div><div class="card-branch">${esc(s.branch)}</div></div></div>
+      <span class="roll-pill">${roll}</span>
+    </div>
+    <div class="card-meta">${meta}</div>
+    ${s.fun_fact ? `<div class="fun-fact"><strong>Fun fact</strong>${esc(s.fun_fact)}</div>` : ""}
+    <div class="card-footer"><button data-edit="${roll}">Edit</button><button class="btn-danger" data-del="${roll}">Delete</button></div>
+  </article>`;
+}
+
+const cards = list => list.length ? list.map(card).join("") : '<div class="empty-state">No students to show.</div>';
+
+async function render() {
+  try {
+    if (current === "view") {
+      const q = $("search").value.toLowerCase();
+      $("viewCount").textContent = `${students.length} saved`;
+      $("viewGrid").innerHTML = cards(students.filter(s => [s.name, s.roll_number, s.city, s.branch, s.fun_fact].join(" ").toLowerCase().includes(q)));
+    } else if (current === "sort") {
+      $("sortGrid").innerHTML = cards(await api(`/sort?sort_by=${$("sortBy").value}&order=${$("order").value}`));
+    } else if (current === "branches") {
+      const groups = Object.entries(await api("/branches"));
+      $("pills").innerHTML = groups.map(([b, l], i) => `<button class="branch-pill" onclick="$('b${i}').scrollIntoView({behavior:'smooth', block:'center'})">${esc(b)} (${l.length})</button>`).join("");
+      $("groups").innerHTML = groups.length ? groups.map(([b, l], i) => `<div class="branch-group" id="b${i}"><div class="branch-heading"><h2>${esc(b)}</h2><span class="count-tag">${l.length}</span></div><div class="card-grid">${cards(l)}</div></div>`).join("") : cards([]);
+    } else if (current === "delete") {
+      const s = students.find(x => x.roll_number === $("delSelect").value);
+      $("delPreview").innerHTML = s ? card(s) : "";
+    }
+  } catch (e) { toast(e.message, "error"); }
+}
+
+async function load() {
+  try {
+    students = Object.values(await api("/view"));
+    $("homeCount").textContent = `${students.length} saved`;
+    const options = '<option value="">Pick a student</option>' + students.map(s => `<option value="${esc(s.roll_number)}">${esc(s.roll_number)}: ${esc(s.name)}</option>`).join("");
+    $("editSelect").innerHTML = $("delSelect").innerHTML = options;
+  } catch (e) {
+    $("homeCount").textContent = "Couldn’t load";
+    toast(e.message, "error");
+  }
+}
+
+async function navigate(page) {
+  current = page;
+  const section = page === "add" || page === "edit" ? "form" : page;
+  document.querySelectorAll(".view").forEach(v => v.classList.toggle("active", v.id === `view-${section}`));
+  $("homeBtn").style.display = page === "home" ? "none" : "";
+  window.scrollTo(0, 0);
+  if (section === "form") {
+    $("form").reset();
+    $("f_roll_number").disabled = page === "edit";
+    $("editPicker").hidden = page !== "edit";
+    $("formTitle").textContent = page === "edit" ? "Edit Student" : "Add Student";
+  }
+  await load();
+  await render();
+}
+
+function fillForm() {
+  const s = students.find(x => x.roll_number === $("editSelect").value);
+  $("form").reset();
+  if (s) FIELDS.forEach(([n]) => $(`f_${n}`).value = s[n] ?? "");
+}
+
+async function remove(roll) {
+  if (!roll) return toast("Pick a student first", "error");
+  if (!confirm(`Delete ${roll}?`)) return;
+  try {
+    toast((await api(`/delete/${encodeURIComponent(roll)}`, "DELETE")).message);
+    await load();
+    await render();
+  } catch (e) { toast(e.message, "error"); }
+}
+
+$("form").onsubmit = async e => {
+  e.preventDefault();
+  const editing = current === "edit";
+  const roll = $("editSelect").value;
+  if (editing && !roll) return toast("Pick a student first", "error");
+  const body = Object.fromEntries(new FormData(e.target));
+  for (const k in body) body[k] = body[k].trim() || null;
+  try {
+    const result = await api(editing ? `/edit/${encodeURIComponent(roll)}` : "/create", editing ? "PUT" : "POST", body);
+    await navigate("view");
+    toast(result.message);
+  } catch (err) { toast(err.message, "error"); }
+};
+
+document.addEventListener("click", async e => {
+  const { edit, del } = e.target.dataset;
+  if (del) remove(del);
+  if (edit) {
+    await navigate("edit");
+    $("editSelect").value = edit;
+    fillForm();
+  }
+});
+
+load();
+</script>
+</body>
+</html>
