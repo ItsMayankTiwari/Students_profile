@@ -15,14 +15,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-redis_url = os.getenv("KV_REST_API_URL") or os.getenv("UPSTASH_REDIS_REST_URL")
-redis_token = os.getenv("KV_REST_API_TOKEN") or os.getenv("UPSTASH_REDIS_REST_TOKEN")
-
-redis_client = None
-if redis_url and redis_token:
-    from upstash_redis import Redis
-    redis_client = Redis(url=redis_url, token=redis_token)
-
 # Uses Upstash Redis on Vercel; falls back to local students.json on your laptop
 redis_client = None
 if os.getenv("UPSTASH_REDIS_REST_URL") and os.getenv("UPSTASH_REDIS_REST_TOKEN"):
@@ -111,7 +103,7 @@ def save_data(data: dict):
 
 @app.get("/")
 def home():
-    return FileResponse(os.path.join(BASE_DIR, "index.html"))
+    return FileResponse(os.path.join(BASE_DIR, "_index.html"))
 
 
 @app.get("/about")
